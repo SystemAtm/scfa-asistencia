@@ -70,6 +70,10 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbzGK-N6Nlg4n2VlhvdlCMRbLL
   #marco{position:absolute;inset:0;margin:auto;width:min(58%,300px);aspect-ratio:1;border:4px solid rgba(255,255,255,.75);border-radius:18px;pointer-events:none}
   #marco.leido{border-color:#22c55e}
   #avisoCam{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:24px;background:#000;line-height:1.5}
+  #panelLector{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;padding:24px;background:#0f3a30;color:#fff;cursor:pointer}
+  #panelLector.inactivo{background:#713f12}
+  #lectorTit{font-size:26px;font-weight:800}
+  #lectorDet{font-size:16px;line-height:1.5;max-width:420px}
   #lado{display:flex;flex-direction:column;gap:12px;min-height:0}
   #resultado{border-radius:10px;padding:18px;background:#1f1f1f;border:2px solid #333;text-align:center;min-height:170px;display:flex;flex-direction:column;justify-content:center;gap:6px}
   #resultado .tit{font-size:22px;font-weight:800}
@@ -114,6 +118,7 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbzGK-N6Nlg4n2VlhvdlCMRbLL
       <div class="lg-clave"><input type="password" id="clave" autocomplete="current-password"><button type="button" class="lg-ojo" aria-label="Mostrar contraseña" aria-pressed="false" onclick="verClave(this)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <button class="lg-entrar" id="btnEntrar">Ingresar</button>
       <div class="lg-error" id="errLogin" role="alert"></div>
+      <p style="margin:18px 0 0;font-size:13px">Versión 3 · cámara y lector de mano</p>
     </form>
   </div>
 </div>
@@ -122,6 +127,7 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbzGK-N6Nlg4n2VlhvdlCMRbLL
   <header>
     <b id="quien"></b>
     <span id="reloj"></span>
+    <button class="btn" id="btnModo">Usar lector</button>
     <button class="btn" id="btnCamara">Cambiar cámara</button>
     <button class="btn" id="btnSalir">Salir</button>
   </header>
@@ -132,6 +138,11 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbzGK-N6Nlg4n2VlhvdlCMRbLL
       <div id="avisoCam" class="oculto">
         <div id="txtCam"></div>
         <button class="btn pri" id="btnReintentar">Activar cámara</button>
+      </div>
+      <div id="panelLector" class="oculto">
+        <svg width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>
+        <div id="lectorTit"></div>
+        <div id="lectorDet"></div>
       </div>
     </div>
     <div id="lado">
@@ -155,6 +166,7 @@ function $(id) { return document.getElementById(id); }
 var ses = null;            // { sesion, usuario, nombre }
 var stream = null, detector = null, bloqueoPantalla = null, audio = null;
 var camara = leer('scfa_camara') || 'environment';   // environment = trasera, user = frontal
+var modo = leer('scfa_modo') === 'lector' ? 'lector' : 'camara';
 var lienzo = document.createElement('canvas');
 var pincel = lienzo.getContext('2d', { willReadFrequently: true });
 var cola = [], enviando = false, vistos = {};
@@ -198,7 +210,7 @@ function entrar() {
   $('login').classList.add('oculto');
   $('app').classList.remove('oculto');
   $('quien').textContent = ses.nombre || ses.usuario;
-  iniciarCamara();
+  aplicarModo();
   procesarCola();
 }
 
@@ -257,7 +269,7 @@ function iniciarCamara() {
     if (este !== intento) return;
     avisoCamara(
       e.name === 'NotAllowedError' ? 'La cámara está bloqueada. Toca el candado junto a la dirección, permite la Cámara y vuelve a intentar.' :
-      e.name === 'NotFoundError'   ? 'No se encontró ninguna cámara en este equipo.' :
+      e.name === 'NotFoundError'   ? 'No se encontró ninguna cámara en este equipo. Si tienes un lector de mano, pulsa "Usar lector".' :
       e.name === 'NotReadableError' ? 'Otra aplicación está usando la cámara. Ciérrala y vuelve a intentar.' :
       'No se pudo abrir la cámara: ' + e.message);
   });
@@ -291,18 +303,82 @@ function mantenerPantalla() {
 }
 document.addEventListener('visibilitychange', function () {
   if (!ses) return;
-  if (document.hidden) apagarCamara(); else iniciarCamara();
+  if (document.hidden) apagarCamara(); else aplicarModo();
 });
+
+// ---------- Lector de mano (USB, 2.4G o Bluetooth) ----------
+// El lector se comporta como un teclado: escribe el código y pulsa Enter.
+function aplicarModo() {
+  var lector = modo === 'lector';
+  $('btnModo').textContent = lector ? 'Usar cámara' : 'Usar lector';
+  $('btnCamara').classList.toggle('oculto', lector);
+  $('panelLector').classList.toggle('oculto', !lector);
+  if (lector) { intento++; apagarCamara(); avisoCamara(''); mantenerPantalla(); estadoLector(); }
+  else iniciarCamara();
+}
+$('btnModo').onclick = function () {
+  modo = modo === 'lector' ? 'camara' : 'lector';
+  guardar('scfa_modo', modo);
+  this.blur();
+  aplicarModo();
+};
+
+// Si otra ventana está al frente, lo que lea el lector se escribiría allá
+function estadoLector() {
+  var activo = document.hasFocus();
+  $('panelLector').classList.toggle('inactivo', !activo);
+  $('lectorTit').textContent = activo ? 'Lector listo' : 'Lector en pausa';
+  $('lectorDet').textContent = activo ? 'Apunta al código QR del carnet y aprieta el gatillo.' : 'Toca aquí para volver a activarlo.';
+}
+window.addEventListener('focus', estadoLector);
+window.addEventListener('blur', estadoLector);
+
+// "ast0001'aaaa1111" -> "AST0001-AAAA1111": corrige el guion que cambia un teclado en español y las minúsculas
+var FORMATO_CODIGO = /^AST(\d{4,}?)[^A-Z0-9]*([0-9A-F]{8})$/;
+function normalizarCodigo(t) {
+  t = String(t).trim();
+  var m = t.toUpperCase().match(FORMATO_CODIGO);
+  return m ? 'AST' + m[1] + '-' + m[2] : t;
+}
+
+var bufer = '', ultimaTecla = 0, finLectura = null;
+document.addEventListener('keydown', function (e) {
+  if (!ses || e.ctrlKey || e.altKey || e.metaKey || e.target === $('codigo')) return;
+  var ahora = Date.now();
+  if (ahora - ultimaTecla > 400) bufer = ''; // una persona escribe más lento que el lector
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    if (bufer.length < 4) return;
+    e.preventDefault(); // que el Enter del lector no pulse un botón de la pantalla
+    leerBufer();
+  } else if (e.key.length === 1 || e.code === 'Minus') {
+    bufer += e.code === 'Minus' ? '-' : e.key;
+    ultimaTecla = ahora;
+    clearTimeout(finLectura);
+    // Por si el lector está configurado sin Enter al final
+    finLectura = setTimeout(function () { if (FORMATO_CODIGO.test(bufer.toUpperCase())) leerBufer(); }, 250);
+  }
+}, true);
+function leerBufer() {
+  clearTimeout(finLectura);
+  var codigo = bufer;
+  bufer = '';
+  prepararSonido();
+  recibir(normalizarCodigo(codigo), true);
+}
 
 // ---------- Registro ----------
 // La cámara sigue leyendo mientras se envía: los alumnos no esperan la respuesta del servidor.
-function recibir(codigo) {
+function recibir(codigo, desdeLector) {
   codigo = String(codigo).trim().slice(0, 100);
   if (!codigo) return;
   var ahora = Date.now();
   var repetido = vistos[codigo] && ahora - vistos[codigo] < 15000;
   vistos[codigo] = ahora; // mientras siga frente a la cámara no se vuelve a enviar
-  if (repetido) return;
+  if (repetido) {
+    // Con la cámara es normal (el carnet sigue enfrente); con el lector hay que responder al gatillo
+    if (desdeLector && !cola.length) { mostrar('', 'Código ya leído', '', 'Mira el resultado en la lista.'); pitido(440, 0.12); }
+    return;
+  }
 
   pitido(880, 0.08);
   $('marco').classList.add('leido');
@@ -376,8 +452,15 @@ function mostrar(clase, titulo, nombre, detalle) {
 $('manual').onsubmit = function (ev) {
   ev.preventDefault();
   prepararSonido();
-  recibir($('codigo').value.toUpperCase());
+  clearTimeout(finLectura);
+  recibir(normalizarCodigo($('codigo').value), true);
   $('codigo').value = '';
+};
+$('codigo').oninput = function () { // lector sin Enter con el cursor en la casilla
+  clearTimeout(finLectura);
+  finLectura = setTimeout(function () {
+    if (FORMATO_CODIGO.test($('codigo').value.trim().toUpperCase())) $('manual').requestSubmit();
+  }, 400);
 };
 window.addEventListener('beforeunload', function (e) { if (cola.length) e.preventDefault(); });
 
@@ -401,7 +484,12 @@ try {
   if (location.hash.indexOf('#pase=') === 0) {
     var pase = decodeURIComponent(location.hash.slice(6));
     history.replaceState(null, '', location.pathname + location.search); // que no quede en la dirección
-    if (JSON.parse(pase).sesion) sessionStorage.setItem('scfa_pase', pase);
+    var datosPase = JSON.parse(pase);
+    if (datosPase.sesion) sessionStorage.setItem('scfa_pase', pase);
+    if (datosPase.modo === 'camara' || datosPase.modo === 'lector') {
+      modo = datosPase.modo; // lo que se eligió en el sistema; este equipo lo recuerda
+      guardar('scfa_modo', modo);
+    }
   }
 } catch (e) {}
 try { ses = JSON.parse(sessionStorage.getItem('scfa_pase')); } catch (e) {}
