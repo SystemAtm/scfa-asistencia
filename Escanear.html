@@ -12,7 +12,7 @@
 // ⚠️ LO ÚNICO QUE DEBES CAMBIAR: pega aquí la URL de tu aplicación
 //    web de Apps Script (la que termina en /exec)
 // ============================================================
-var API_URL = 'https://script.google.com/macros/s/AKfycbxZRLdKoc4jV40gNt8sr9Ejtjf4q9BZh1Q24BPBMaLIqZDI0JYhxAUmmo0iG7CyJszzfA/exec';
+var API_URL = 'https://script.google.com/macros/s/AKfycbwTZbzkTK8DbMNqyOs6sp5sGG0M7ihbX7tO_WoiunjnvXQI2XS7Q1-_ar4-bVNAwLnJ4A/exec';
 </script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <style>
@@ -205,6 +205,7 @@ function entrar() {
 function salir(msg) {
   ses = null;
   guardar('scfa_sesion', null);
+  try { sessionStorage.removeItem('scfa_pase'); } catch (e) {}
   apagarCamara();
   $('app').classList.add('oculto');
   $('login').classList.remove('oculto');
@@ -394,8 +395,17 @@ function pitido(frec, seg) {
 }
 setInterval(function () { $('reloj').textContent = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }); }, 1000);
 
-// Si la tablet se recarga, sigue con la sesión abierta
-try { ses = JSON.parse(leer('scfa_sesion')); } catch (e) {}
+// 1) Abierto desde el sistema: trae un pase y entra directo. Vale solo en esta pestaña.
+// 2) Abierto por su cuenta (celular, tablet): pide login y recuerda la sesión si se recarga.
+try {
+  if (location.hash.indexOf('#pase=') === 0) {
+    var pase = decodeURIComponent(location.hash.slice(6));
+    history.replaceState(null, '', location.pathname + location.search); // que no quede en la dirección
+    if (JSON.parse(pase).sesion) sessionStorage.setItem('scfa_pase', pase);
+  }
+} catch (e) {}
+try { ses = JSON.parse(sessionStorage.getItem('scfa_pase')); } catch (e) {}
+if (!ses) { try { ses = JSON.parse(leer('scfa_sesion')); } catch (e) {} }
 if (ses && ses.sesion) entrar(); else ses = null;
 </script>
 </body>
